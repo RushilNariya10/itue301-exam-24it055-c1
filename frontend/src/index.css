@@ -169,6 +169,27 @@ h1 {
   background-color: #334155;
 }
 
+.btn-link {
+  background: none;
+  border: none;
+  color: #2563eb;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.filters-bar {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.filters-bar .form-group {
+  min-width: 180px;
+}
+
 .info-banner {
   background-color: #f0f9ff;
   border: 1px solid #bae6fd;

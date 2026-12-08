@@ -1,10 +1,7 @@
-import { useState } from 'react';
-
-const DOCTORS = [
-  { id: 'doc-1', name: 'Dr. Aisha Mehta', specialization: 'Cardiology', consultationFee: 500, isAvailable: true },
-  { id: 'doc-2', name: 'Dr. Rohan Patel', specialization: 'Orthopedics', consultationFee: 700, isAvailable: true },
-  { id: 'doc-3', name: 'Dr. Priya Nair', specialization: 'Dermatology', consultationFee: 400, isAvailable: true },
-];
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { apiRequest } from '../utils/api';
 
 const TIME_SLOTS = [
   '09:00',
@@ -18,24 +15,102 @@ const TIME_SLOTS = [
 ];
 
 function BookAppointmentPage() {
-  const [doctorId, setDoctorId] = useState(DOCTORS[0].id);
-  const [date, setDate] = useState('2026-12-09');
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const [doctors, setDoctors] = useState([]);
+  const [loadingDoctors, setLoadingDoctors] = useState(true);
+  const [doctorsError, setDoctorsError] = useState('');
+
+  const [doctorId, setDoctorId] = useState('');
+  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[0]);
   const [visitType, setVisitType] = useState('in-person');
-  const [confirmation, setConfirmation] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [bookingError, setBookingError] = useState('');
+  const [bookedAppointmentNo, setBookedAppointmentNo] = useState('');
+
+  useEffect(() => {
+    let active = true;
+
+    async function fetchDoctors() {
+      setLoadingDoctors(true);
+      setDoctorsError('');
+      try {
+        const { response, data } = await apiRequest('/api/v1/doctors');
+        if (!response.ok) {
+          throw new Error(data?.message || 'Failed to load doctors');
+        }
+        const list = Array.isArray(data) ? data : data?.doctors || [];
+        if (active) {
+          setDoctors(list);
+          if (list.length > 0) {
+            setDoctorId(list[0]._id || list[0].id);
+          }
+        }
+      } catch (err) {
+        if (active) {
+          setDoctorsError(err.message || 'Unable to load doctors.');
+        }
+      } finally {
+        if (active) {
+          setLoadingDoctors(false);
+        }
+      }
+    }
+
+    fetchDoctors();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Derived during render (not stored in separate state)
-  const selectedDoctor = DOCTORS.find((doc) => doc.id === doctorId) || DOCTORS[0];
-  const payableFee =
-    visitType === 'video'
+  const selectedDoctor = doctors.find((doc) => (doc._id || doc.id) === doctorId);
+  const payableFee = selectedDoctor
+    ? visitType === 'video'
       ? Math.round(selectedDoctor.consultationFee * 0.8)
-      : selectedDoctor.consultationFee;
+      : selectedDoctor.consultationFee
+    : 0;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setConfirmation(
-      `Appointment requested with ${selectedDoctor.name} on ${date} at ${timeSlot} (${visitType}) — Payable fee: ₹${payableFee}`
-    );
+    setBookingError('');
+    setBookedAppointmentNo('');
+
+    if (!doctorId) {
+      setBookingError('Please select a doctor.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { response, data } = await apiRequest('/api/v1/appointments', {
+        method: 'POST',
+        token,
+        body: { doctorId, date, timeSlot, visitType },
+      });
+
+      if (response.status === 401) {
+        logout();
+        navigate('/');
+        return;
+      }
+
+      if (!response.ok) {
+        setBookingError(data?.message || 'Could not book appointment.');
+        return;
+      }
+
+      const apptNo =
+        data?.appointment?.appointmentNo || data?.appointmentNo || 'Confirmed';
+      setBookedAppointmentNo(apptNo);
+    } catch {
+      setBookingError('Unable to reach server. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -44,6 +119,9 @@ function BookAppointmentPage() {
         <h1>Book an Appointment</h1>
         <p className="subtitle">Select your doctor, preferred slot, and visit type</p>
 
+        {loadingDoctors && <div className="info-banner">Loading doctors...</div>}
+        {doctorsError && <div className="error-banner">{doctorsError}</div>}
+
         <form onSubmit={handleSubmit} className="form-stack">
           <div className="form-group">
             <label htmlFor="doctor">Doctor</label>
@@ -51,12 +129,17 @@ function BookAppointmentPage() {
               id="doctor"
               value={doctorId}
               onChange={(e) => setDoctorId(e.target.value)}
+              disabled={loadingDoctors || doctors.length === 0}
             >
-              {DOCTORS.map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  {doc.name} ({doc.specialization}) - ₹{doc.consultationFee}
-                </option>
-              ))}
+              {doctors.map((doc) => {
+                const id = doc._id || doc.id;
+                return (
+                  <option key={id} value={id}>
+                    {doc.name} ({doc.specialization}) - ₹{doc.consultationFee}
+                    {doc.isAvailable === false ? ' [Unavailable]' : ''}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -102,12 +185,22 @@ function BookAppointmentPage() {
             Payable fee: ₹{payableFee}
           </div>
 
-          <button type="submit" className="btn btn-primary">
-            Book Appointment
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={submitting || loadingDoctors || doctors.length === 0}
+          >
+            {submitting ? 'Booking...' : 'Book Appointment'}
           </button>
         </form>
 
-        {confirmation && <div className="success-banner">{confirmation}</div>}
+        {bookingError && <div className="error-banner" style={{ marginTop: '1rem' }}>{bookingError}</div>}
+        {bookedAppointmentNo && (
+          <div className="success-banner">
+            Appointment booked! Your appointment number is{' '}
+            <strong>{bookedAppointmentNo}</strong>.
+          </div>
+        )}
       </div>
     </div>
   );
